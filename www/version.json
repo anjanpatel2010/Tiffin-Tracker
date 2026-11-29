@@ -1,12 +1,12 @@
 {
-  "version": "6.0.0",
-  "versionCode": 60000,
+  "version": "6.0.1",
+  "versionCode": 60001,
   "minRequiredVersion": "5.0.0",
   "title": "Tiffin Tracker Update",
   "releaseDate": "2026-11-29",
-  "message": "Tiffin Tracker v6.0.0 is now available!",
-  "apkFilename": "Tiffin-Tracker-v6.0.0.apk",
-  "downloadUrl": "https://github.com/anjanpatel2010/Tiffin-Tracker/raw/master/Tiffin-Tracker-v6.0.0.apk",
+  "message": "Tiffin Tracker v6.0.1 is now available!",
+  "apkFilename": "Tiffin-Tracker-v6.0.1.apk",
+  "downloadUrl": "https://github.com/anjanpatel2010/Tiffin-Tracker/raw/master/Tiffin-Tracker-v6.0.1.apk",
   "githubReleaseUrl": "https://github.com/anjanpatel2010/Tiffin-Tracker",
   "releaseNotes": [
     "Admin Visibility Fix: Anchored Admin credentials to flat adminPhone/adminName, ensuring new flatmates appear immediately in Admin view",
@@ -15,6 +15,17 @@
     "Ledger Recovery: Restored missing meals and menu notes for Room 1249"
   ],
   "history": [
+    {
+      "version": "6.0.0",
+      "versionCode": 60000,
+      "releaseDate": "2026-11-29",
+      "releaseNotes": [
+        "Admin Visibility Fix: Anchored Admin credentials to flat adminPhone/adminName, ensuring new flatmates appear immediately in Admin view",
+        "Data Wipeout Protection: Atomic transactional deep merge in Firestore sync prevents newly joined users or partial syncs from erasing ledger history",
+        "Role-Based Day Locking: Admin can edit any date without password; regular members edit current day freely, other dates require Admin PIN",
+        "Ledger Recovery: Restored missing meals and menu notes for Room 1249"
+      ]
+    },
     {
       "version": "5.9.0",
       "versionCode": 50900,
@@ -112,17 +123,6 @@
         "Universal Asset Refresh: High-DPI Android adaptive launcher icons (mdpi to xxxhdpi), native splash screens, and vector branding",
         "Luxury Startup Experience: Sleek in-app splash reveal with the new obsidian-emerald vector monogram",
         "Scrollable Update Modal: Compact collapsible patch details optimized for smaller phone displays"
-      ]
-    },
-    {
-      "version": "5.8.0",
-      "versionCode": 50800,
-      "releaseDate": "2026-11-14",
-      "releaseNotes": [
-        "Instant Direct Join: Completely removed entry request feature; new flatmates enter instantly with the 4-digit room code",
-        "Real-time Enter/Leave Sync: Immediate bidirectional synchronization across all roommate devices when someone joins or leaves the flat",
-        "Zero Ghost Resurrection: Authoritative Firestore membership with kickedMembers blacklist for permanent admin removals",
-        "Clean Core Logic: Streamlined flat lifecycle without approval gates, pending queues, or modal waiting screens"
       ]
     }
   ]

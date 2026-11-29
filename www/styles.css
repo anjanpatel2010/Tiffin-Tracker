@@ -5777,3 +5777,115 @@ input.rate-input-locked {
   gap: 8px;
   padding-top: 4px;
 }
+
+
+/* Eye-catching Hero Bar & Quick Chips */
+.poll-hero-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(56, 189, 248, 0.10) 100%);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  box-shadow: 0 6px 20px rgba(0, 245, 160, 0.08);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.poll-hero-bar:active {
+  transform: scale(0.985);
+}
+
+.poll-hero-bar.has-pending {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.20) 0%, rgba(16, 185, 129, 0.14) 100%);
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 6px 22px rgba(251, 191, 36, 0.15);
+}
+
+.poll-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.poll-hero-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: rgba(16, 185, 129, 0.2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+  flex-shrink: 0;
+}
+
+.poll-hero-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.poll-hero-text strong {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.poll-hero-text span {
+  font-size: 0.76rem;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.poll-hero-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.poll-hero-cta {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.poll-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.poll-quick-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.poll-quick-chip:hover {
+  border-color: var(--emerald);
+  color: #34d399;
+}

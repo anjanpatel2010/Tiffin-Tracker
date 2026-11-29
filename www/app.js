@@ -7,7 +7,7 @@
   'use strict';
 
   // --- Application Version & Automatic Cache Sentinel ---
-  const APP_VERSION = '6.0.0';
+  const APP_VERSION = '6.0.1';
 
   // --- Firebase Crashlytics Runtime Error Tracker ---
   window.addEventListener('error', (event) => {
@@ -6307,6 +6307,7 @@
   // TIFFIN MENU POLLS UI & REAL-TIME VOTING
   // =========================================================================
   let highlightedPollId = null;
+  let localPollReminderTimer = null;
 
   function getPollIdentity() {
     const roomCode = (RoomManager.session?.roomCode || RoomManager.activeRoom?.code || SyncEngine.roomCode || '').trim().toUpperCase();
@@ -6319,18 +6320,83 @@
   function openPollsModal(pollId = null) {
     highlightedPollId = pollId || null;
     const modal = document.getElementById('pollsModal');
+    const createForm = document.getElementById('createPollForm');
+    const qInput = document.getElementById('pollQuestionInput');
     if (modal) {
       modal.classList.add('active');
+      const { roomCode } = getPollIdentity();
       const polls = (window.FirebaseSync && Array.isArray(window.FirebaseSync.latestPolls))
         ? window.FirebaseSync.latestPolls
         : [];
+      const activeCount = polls.filter((p) => p.status === 'active').length;
+      if (createForm && activeCount === 0) {
+        createForm.style.display = 'flex';
+        if (qInput && !qInput.value.trim()) {
+          qInput.value = "What should be today's tiffin menu?";
+        }
+      }
       renderPolls(polls);
+      if (roomCode && window.FirebaseSync && typeof window.FirebaseSync.fetchPollsFromServer === 'function') {
+        window.FirebaseSync.fetchPollsFromServer(roomCode);
+      }
     }
+  }
+
+  function syncLocalPollReminder(unvotedPoll) {
+    if (localPollReminderTimer) {
+      clearInterval(localPollReminderTimer);
+      localPollReminderTimer = null;
+    }
+    if (!unvotedPoll) return;
+
+    try {
+      const seenRaw = localStorage.getItem('tiffin_notified_polls') || '[]';
+      const seen = JSON.parse(seenRaw);
+      const { memberId } = getPollIdentity();
+      if (!seen.includes(unvotedPoll.id) && unvotedPoll.createdBy !== memberId) {
+        seen.push(unvotedPoll.id);
+        localStorage.setItem('tiffin_notified_polls', JSON.stringify(seen.slice(-30)));
+        if (typeof window.playJoinAlertChime === 'function') window.playJoinAlertChime();
+        showToast(`📊 New Poll: ${unvotedPoll.question}`, 'info', 4000);
+        if (window.NativeBridge && typeof window.NativeBridge.sendNotification === 'function') {
+          window.NativeBridge.sendNotification(
+            `📊 New Tiffin Poll from ${unvotedPoll.createdByName || 'Flatmate'}`,
+            unvotedPoll.question,
+            `poll-${unvotedPoll.id}`
+          );
+        }
+      }
+    } catch (e) {}
+
+    // 5-minute recurring local reminder while poll remains unvoted
+    localPollReminderTimer = setInterval(() => {
+      const { memberId } = getPollIdentity();
+      const latest = (window.FirebaseSync && Array.isArray(window.FirebaseSync.latestPolls))
+        ? window.FirebaseSync.latestPolls
+        : [];
+      const stillPending = latest.find((p) => p.status === 'active' && !(p.votes && p.votes[memberId]));
+      if (!stillPending) {
+        clearInterval(localPollReminderTimer);
+        localPollReminderTimer = null;
+        return;
+      }
+      if (window.NativeBridge && typeof window.NativeBridge.sendNotification === 'function') {
+        window.NativeBridge.sendNotification(
+          '⏰ Vote Reminder: Tiffin Poll',
+          stillPending.question,
+          `poll-${stillPending.id}`
+        );
+      }
+      showToast(`⏰ Reminder: Vote on "${stillPending.question}"`, 'warning', 3500);
+    }, 5 * 60 * 1000);
   }
 
   function renderPolls(polls = []) {
     const listEl = document.getElementById('pollsListContainer');
     const badgeEl = document.getElementById('activePollBadge');
+    const heroBtn = document.getElementById('openPollsModalBtn');
+    const heroTitle = document.getElementById('pollHeroTitle');
+    const heroSub = document.getElementById('pollHeroSub');
     const bannerEl = document.getElementById('pendingPollBanner');
     const bannerTitleEl = document.getElementById('pendingPollBannerTitle');
     const bannerDescEl = document.getElementById('pendingPollBannerDesc');
@@ -6348,6 +6414,24 @@
     }
 
     const unvotedPoll = activePolls.find((p) => !(p.votes && p.votes[memberId]));
+    syncLocalPollReminder(unvotedPoll);
+
+    if (heroBtn) {
+      heroBtn.classList.toggle('has-pending', Boolean(unvotedPoll));
+      if (heroTitle && heroSub) {
+        if (unvotedPoll) {
+          heroTitle.textContent = `Vote: ${unvotedPoll.question}`;
+          heroSub.textContent = `Asked by ${unvotedPoll.createdByName || 'Flatmate'} • Tap to vote now`;
+        } else if (activePolls.length > 0) {
+          heroTitle.textContent = `${activePolls.length} Active Menu Poll${activePolls.length > 1 ? 's' : ''}`;
+          heroSub.textContent = 'You voted • Tap to see live results';
+        } else {
+          heroTitle.textContent = 'Tiffin Menu Poll';
+          heroSub.textContent = 'Ask flatmates what to cook today';
+        }
+      }
+    }
+
     if (bannerEl) {
       if (unvotedPoll) {
         if (bannerTitleEl) bannerTitleEl.textContent = `📊 Menu Poll: ${unvotedPoll.question}`;
@@ -6455,23 +6539,51 @@
       card.appendChild(optsList);
 
       const canClose = !isClosed && (isAdmin || poll.createdBy === memberId);
-      if (canClose) {
+      if (!isClosed) {
         const footer = document.createElement('div');
         footer.className = 'poll-card-footer';
         const hint = document.createElement('span');
         hint.className = 'poll-card-meta';
         hint.textContent = myVote ? 'Tap another option to change vote' : 'Tap an option to vote';
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'pill-btn-ghost btn-xs';
-        closeBtn.textContent = 'Close Poll';
-        closeBtn.addEventListener('click', async () => {
-          if (!roomCode || !window.FirebaseSync) return;
-          const res = await window.FirebaseSync.closePoll(roomCode, poll.id);
-          if (res && res.success) showToast('Poll closed', 'info');
-        });
         footer.appendChild(hint);
-        footer.appendChild(closeBtn);
+
+        const actionsWrap = document.createElement('div');
+        actionsWrap.style.display = 'flex';
+        actionsWrap.style.gap = '6px';
+
+        const remindBtn = document.createElement('button');
+        remindBtn.type = 'button';
+        remindBtn.className = 'pill-btn-ghost btn-xs';
+        remindBtn.textContent = '🔔 Remind';
+        remindBtn.addEventListener('click', async () => {
+          if (!roomCode || !window.FirebaseSync) return;
+          remindBtn.disabled = true;
+          await window.FirebaseSync.sendRoomNotification({
+            roomCode,
+            title: '⏰ Vote Reminder: Tiffin Poll',
+            body: poll.question,
+            tag: `poll-${poll.id}`,
+            data: { roomCode, pollId: poll.id, type: 'poll_reminder' }
+          });
+          showToast('Reminder sent to flatmates 🔔', 'info');
+          setTimeout(() => { remindBtn.disabled = false; }, 4000);
+        });
+        actionsWrap.appendChild(remindBtn);
+
+        if (canClose) {
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'pill-btn-ghost btn-xs';
+          closeBtn.textContent = 'Close Poll';
+          closeBtn.addEventListener('click', async () => {
+            if (!roomCode || !window.FirebaseSync) return;
+            const res = await window.FirebaseSync.closePoll(roomCode, poll.id);
+            if (res && res.success) showToast('Poll closed', 'info');
+          });
+          actionsWrap.appendChild(closeBtn);
+        }
+
+        footer.appendChild(actionsWrap);
         card.appendChild(footer);
       }
 
@@ -6511,6 +6623,35 @@
       toggleCreateBtn.addEventListener('click', () => {
         const isHidden = createForm.style.display === 'none';
         createForm.style.display = isHidden ? 'flex' : 'none';
+        const qInput = document.getElementById('pollQuestionInput');
+        if (isHidden && qInput && !qInput.value.trim()) {
+          qInput.value = "What should be today's tiffin menu?";
+        }
+      });
+    }
+    const quickChips = document.getElementById('pollQuickChips');
+    if (quickChips && optsContainer) {
+      quickChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('.poll-quick-chip');
+        if (!chip) return;
+        const dish = chip.dataset.dish;
+        if (!dish) return;
+        const inputs = Array.from(optsContainer.querySelectorAll('.poll-opt-input'));
+        if (inputs.some((i) => i.value.trim().toLowerCase() === dish.toLowerCase())) {
+          showToast(`"${dish}" is already added`, 'info', 1400);
+          return;
+        }
+        const emptyInput = inputs.find((i) => !i.value.trim());
+        if (emptyInput) {
+          emptyInput.value = dish;
+        } else if (inputs.length < 6 && addOptBtn) {
+          addOptBtn.click();
+          const updated = Array.from(optsContainer.querySelectorAll('.poll-opt-input'));
+          const last = updated[updated.length - 1];
+          if (last) last.value = dish;
+        } else {
+          showToast('Maximum 6 options allowed', 'warning');
+        }
       });
     }
     if (cancelCreateBtn && createForm) {

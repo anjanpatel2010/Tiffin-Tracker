@@ -1515,8 +1515,62 @@
       });
     },
 
+    _getPollCollectionUrl(cleanCode) {
+      return `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/rooms/${encodeURIComponent(cleanCode)}/polls`;
+    },
+
+    _getPollDocUrl(cleanCode, pollId) {
+      return `${this._getPollCollectionUrl(cleanCode)}/${encodeURIComponent(pollId)}`;
+    },
+
+    async fetchPollsFromServer(roomCode) {
+      const cleanCode = this.getCleanRoom(roomCode);
+      if (!cleanCode) return [];
+
+      // 1. Try Firestore SDK with 5s timeout
+      if (this.isAvailable && db) {
+        try {
+          const snapPromise = db.collection('rooms').doc(cleanCode).collection('polls')
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get({ source: 'server' });
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
+          const snapshot = await Promise.race([snapPromise, timeoutPromise]);
+          const polls = [];
+          snapshot.forEach((doc) => polls.push({ id: doc.id, ...doc.data() }));
+          this.latestPolls = polls;
+          this.notifyPollSubscribers(polls);
+          return polls;
+        } catch (e) {
+          console.warn('[FirebaseSync] SDK fetchPollsFromServer fallback to REST:', e.message || e);
+        }
+      }
+
+      // 2. HTTPS REST API Fallback (never hangs in WebView)
+      try {
+        const resp = await fetch(`${this._getPollCollectionUrl(cleanCode)}?pageSize=20&key=${FIREBASE_CONFIG.apiKey}`);
+        if (resp.ok) {
+          const json = await resp.json();
+          const docs = Array.isArray(json.documents) ? json.documents : [];
+          const polls = docs.map((d) => {
+            const id = (d.name || '').split('/').pop();
+            return { id, ...this.unpackFirestoreFields(d.fields || {}) };
+          }).sort((a, b) => {
+            const ta = a.createdAtMs || (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+            const tb = b.createdAtMs || (b.createdAt ? new Date(b.createdAt).getTime() : 0);
+            return tb - ta;
+          });
+          this.latestPolls = polls;
+          this.notifyPollSubscribers(polls);
+          return polls;
+        }
+      } catch (restErr) {
+        console.warn('[FirebaseSync] REST fetchPollsFromServer error:', restErr);
+      }
+      return this.latestPolls || [];
+    },
+
     subscribePolls(roomCode) {
-      if (!this.isAvailable || !db) return;
       const cleanCode = this.getCleanRoom(roomCode);
       if (!cleanCode) return;
 
@@ -1524,6 +1578,11 @@
         try { activePollsUnsubscribe(); } catch (e) {}
         activePollsUnsubscribe = null;
       }
+
+      // Immediately fetch via server/REST so polls appear right away
+      this.fetchPollsFromServer(cleanCode);
+
+      if (!this.isAvailable || !db) return;
 
       try {
         activePollsUnsubscribe = db.collection('rooms').doc(cleanCode).collection('polls')
@@ -1545,7 +1604,6 @@
     },
 
     async createPoll(roomCode, { question, options, deadlineMinutes = 0, createdBy = '', createdByName = 'Flatmate' }) {
-      if (!this.isAvailable || !db) return { success: false, error: 'Offline / Firestore unavailable.' };
       const cleanCode = this.getCleanRoom(roomCode);
       if (!cleanCode) return { success: false, error: 'Invalid room code.' };
 
@@ -1557,116 +1615,241 @@
       if (!cleanQuestion) return { success: false, error: 'Please enter a poll question.' };
       if (cleanOptions.length < 2) return { success: false, error: 'Please provide at least 2 options.' };
 
-      try {
-        const pollsRef = db.collection('rooms').doc(cleanCode).collection('polls');
-        const activeSnap = await pollsRef.where('status', '==', 'active').get();
-        if (activeSnap.size >= 3) {
-          return { success: false, error: 'Maximum 3 active polls allowed at once. Close an existing poll first.' };
-        }
+      const pollId = `poll_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const nowMs = Date.now();
+      const deadlineMs = deadlineMinutes > 0 ? (nowMs + Number(deadlineMinutes) * 60 * 1000) : null;
 
-        const pollId = `poll_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        const deadlineTs = deadlineMinutes > 0
-          ? firebase.firestore.Timestamp.fromMillis(Date.now() + Number(deadlineMinutes) * 60 * 1000)
-          : null;
+      const roomMembers = (this.latestSnapshot && this.latestSnapshot.roomData && Array.isArray(this.latestSnapshot.roomData.members))
+        ? this.latestSnapshot.roomData.members
+        : [];
 
-        const roomMembers = (this.latestSnapshot && this.latestSnapshot.roomData && Array.isArray(this.latestSnapshot.roomData.members))
-          ? this.latestSnapshot.roomData.members
-          : [];
+      const pollDocBase = {
+        id: pollId,
+        question: cleanQuestion,
+        options: cleanOptions.map((label, idx) => ({
+          id: `opt_${idx + 1}`,
+          label,
+          votes: 0
+        })),
+        votes: {},
+        createdBy: String(createdBy || 'member'),
+        createdByName: String(createdByName || 'Flatmate'),
+        createdAtMs: nowMs,
+        deadlineMs: deadlineMs,
+        status: 'active',
+        closedAt: null,
+        reminderCount: 0,
+        lastReminderAt: null,
+        maxReminders: 12,
+        roomCode: cleanCode,
+        totalMembers: roomMembers.length || 1
+      };
 
-        const pollDoc = {
-          id: pollId,
-          question: cleanQuestion,
-          options: cleanOptions.map((label, idx) => ({
-            id: `opt_${idx + 1}`,
-            label,
-            votes: 0
-          })),
-          votes: {},
-          createdBy: String(createdBy || 'member'),
-          createdByName: String(createdByName || 'Flatmate'),
-          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-          deadline: deadlineTs,
-          status: 'active',
-          closedAt: null,
-          reminderCount: 0,
-          lastReminderAt: null,
-          maxReminders: 12,
-          roomCode: cleanCode,
-          totalMembers: roomMembers.length || 1
-        };
-
-        await pollsRef.doc(pollId).set(pollDoc);
-        console.log(`[FirebaseSync] Created poll ${pollId} in room #${cleanCode}`);
-        return { success: true, pollId, poll: pollDoc };
-      } catch (err) {
-        console.error('[FirebaseSync] createPoll error:', err);
-        return { success: false, error: err.message || 'Failed to create poll.' };
+      // Check active polls cap (3) using latestPolls first so we never hang on SDK
+      const existingActive = (this.latestPolls || []).filter((p) => p.status === 'active');
+      if (existingActive.length >= 3) {
+        return { success: false, error: 'Maximum 3 active polls allowed at once. Close an existing poll first.' };
       }
+
+      let saved = false;
+
+      // 1. Try Firestore SDK with 6s timeout
+      if (this.isAvailable && db) {
+        try {
+          const pollsRef = db.collection('rooms').doc(cleanCode).collection('polls');
+          const sdkDoc = {
+            ...pollDocBase,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            deadline: deadlineMs ? firebase.firestore.Timestamp.fromMillis(deadlineMs) : null
+          };
+          const setPromise = pollsRef.doc(pollId).set(sdkDoc);
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore poll write timeout')), 6000));
+          await Promise.race([setPromise, timeoutPromise]);
+          saved = true;
+        } catch (sdkErr) {
+          console.warn('[FirebaseSync] SDK createPoll failed/timed out, using HTTPS REST:', sdkErr.message || sdkErr);
+        }
+      }
+
+      // 2. HTTPS REST API fallback
+      if (!saved) {
+        try {
+          const restDoc = {
+            ...pollDocBase,
+            createdAt: new Date(nowMs).toISOString(),
+            deadline: deadlineMs ? new Date(deadlineMs).toISOString() : null
+          };
+          const patchUrl = `${this._getPollDocUrl(cleanCode, pollId)}?key=${FIREBASE_CONFIG.apiKey}`;
+          const resp = await fetch(patchUrl, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: this.packFirestoreFields(restDoc) })
+          });
+          if (!resp.ok) {
+            const errTxt = await resp.text().catch(() => '');
+            throw new Error(`HTTP ${resp.status}: ${errTxt}`);
+          }
+          saved = true;
+        } catch (restErr) {
+          console.error('[FirebaseSync] REST createPoll error:', restErr);
+          return { success: false, error: restErr.message || 'Failed to create poll.' };
+        }
+      }
+
+      // Update local state immediately so UI renders without waiting
+      this.latestPolls = [pollDocBase, ...(this.latestPolls || []).filter((p) => p.id !== pollId)];
+      this.notifyPollSubscribers(this.latestPolls);
+
+      // Dispatch notification to room (works with FcmDispatcher relay / send-fcm-server)
+      this.sendRoomNotification({
+        roomCode: cleanCode,
+        title: `📊 New Tiffin Poll from ${pollDocBase.createdByName}`,
+        body: cleanQuestion,
+        tag: `poll-${pollId}`,
+        data: {
+          roomCode: cleanCode,
+          pollId: pollId,
+          type: 'poll_created'
+        }
+      }).catch(() => {});
+
+      console.log(`[FirebaseSync] Created poll ${pollId} in room #${cleanCode}`);
+      return { success: true, pollId, poll: pollDocBase };
     },
 
     async castVote(roomCode, pollId, optionId, memberId, memberName = 'Flatmate') {
-      if (!this.isAvailable || !db) return { success: false, error: 'Offline / Firestore unavailable.' };
       const cleanCode = this.getCleanRoom(roomCode);
       if (!cleanCode || !pollId || !optionId || !memberId) {
         return { success: false, error: 'Missing vote parameters.' };
       }
 
-      const pollRef = db.collection('rooms').doc(cleanCode).collection('polls').doc(pollId);
-      try {
-        return await db.runTransaction(async (tx) => {
-          const doc = await tx.get(pollRef);
-          if (!doc.exists) return { success: false, error: 'Poll not found.' };
+      const applyVoteMutation = (data) => {
+        if (!data) return { abort: true, error: 'Poll not found.' };
+        if (data.status !== 'active') return { abort: true, error: 'This poll is already closed.' };
 
-          const data = doc.data() || {};
-          if (data.status !== 'active') {
-            return { success: false, error: 'This poll is already closed.' };
-          }
-          if (data.deadline && typeof data.deadline.toMillis === 'function' && Date.now() >= data.deadline.toMillis()) {
-            tx.update(pollRef, { status: 'closed', closedAt: firebase.firestore.FieldValue.serverTimestamp() });
-            return { success: false, error: 'This poll has expired.' };
-          }
+        const deadlineMs = data.deadlineMs || (data.deadline && typeof data.deadline.toMillis === 'function' ? data.deadline.toMillis() : (data.deadline ? new Date(data.deadline).getTime() : 0));
+        if (deadlineMs && Date.now() >= deadlineMs) {
+          return { abort: true, expired: true, error: 'This poll has expired.' };
+        }
 
-          const votes = { ...(data.votes || {}) };
-          const prevVote = votes[memberId];
-          const prevOptionId = prevVote ? prevVote.optionId : null;
+        const votes = { ...(data.votes || {}) };
+        const prevVote = votes[memberId];
+        const prevOptionId = prevVote ? prevVote.optionId : null;
 
-          const options = (Array.isArray(data.options) ? data.options : []).map((opt) => {
-            let count = Number(opt.votes || 0);
-            if (prevOptionId && opt.id === prevOptionId) count = Math.max(0, count - 1);
-            if (opt.id === optionId) count += 1;
-            return { ...opt, votes: count };
-          });
-
-          votes[memberId] = {
-            optionId,
-            memberName: String(memberName || 'Flatmate'),
-            votedAt: Date.now()
-          };
-
-          tx.update(pollRef, { options, votes });
-          return { success: true, options, votes };
+        const options = (Array.isArray(data.options) ? data.options : []).map((opt) => {
+          let count = Number(opt.votes || 0);
+          if (prevOptionId && opt.id === prevOptionId) count = Math.max(0, count - 1);
+          if (opt.id === optionId) count += 1;
+          return { ...opt, votes: count };
         });
-      } catch (err) {
-        console.error('[FirebaseSync] castVote error:', err);
-        return { success: false, error: err.message || 'Failed to record vote.' };
+
+        votes[memberId] = {
+          optionId,
+          memberName: String(memberName || 'Flatmate'),
+          votedAt: Date.now()
+        };
+
+        return { abort: false, options, votes };
+      };
+
+      let result = null;
+
+      // 1. Try Firestore SDK Transaction with 6s timeout
+      if (this.isAvailable && db) {
+        try {
+          const pollRef = db.collection('rooms').doc(cleanCode).collection('polls').doc(pollId);
+          const txPromise = db.runTransaction(async (tx) => {
+            const doc = await tx.get(pollRef);
+            if (!doc.exists) return { success: false, error: 'Poll not found.' };
+            const mut = applyVoteMutation(doc.data() || {});
+            if (mut.abort) {
+              if (mut.expired) tx.update(pollRef, { status: 'closed' });
+              return { success: false, error: mut.error };
+            }
+            tx.update(pollRef, { options: mut.options, votes: mut.votes });
+            return { success: true, options: mut.options, votes: mut.votes };
+          });
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore vote timeout')), 6000));
+          result = await Promise.race([txPromise, timeoutPromise]);
+        } catch (sdkErr) {
+          console.warn('[FirebaseSync] SDK castVote failed/timed out, using HTTPS REST:', sdkErr.message || sdkErr);
+        }
       }
+
+      // 2. HTTPS REST API fallback
+      if (!result) {
+        try {
+          const docUrl = `${this._getPollDocUrl(cleanCode, pollId)}?key=${FIREBASE_CONFIG.apiKey}`;
+          const getResp = await fetch(docUrl);
+          if (!getResp.ok) throw new Error(`HTTP ${getResp.status}`);
+          const json = await getResp.json();
+          const data = this.unpackFirestoreFields(json.fields || {});
+          const mut = applyVoteMutation(data);
+          if (mut.abort) {
+            return { success: false, error: mut.error };
+          }
+          const patchUrl = `${this._getPollDocUrl(cleanCode, pollId)}?key=${FIREBASE_CONFIG.apiKey}&updateMask.fieldPaths=options&updateMask.fieldPaths=votes`;
+          const patchResp = await fetch(patchUrl, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: this.packFirestoreFields({ options: mut.options, votes: mut.votes }) })
+          });
+          if (!patchResp.ok) throw new Error(`HTTP ${patchResp.status}`);
+          result = { success: true, options: mut.options, votes: mut.votes };
+        } catch (restErr) {
+          console.error('[FirebaseSync] REST castVote error:', restErr);
+          return { success: false, error: restErr.message || 'Failed to record vote.' };
+        }
+      }
+
+      if (result && result.success) {
+        this.latestPolls = (this.latestPolls || []).map((p) =>
+          p.id === pollId ? { ...p, options: result.options, votes: result.votes } : p
+        );
+        this.notifyPollSubscribers(this.latestPolls);
+      }
+      return result;
     },
 
     async closePoll(roomCode, pollId) {
-      if (!this.isAvailable || !db) return { success: false, error: 'Offline / Firestore unavailable.' };
       const cleanCode = this.getCleanRoom(roomCode);
       if (!cleanCode || !pollId) return { success: false, error: 'Invalid poll.' };
 
-      try {
-        await db.collection('rooms').doc(cleanCode).collection('polls').doc(pollId).update({
-          status: 'closed',
-          closedAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-        return { success: true };
-      } catch (err) {
-        console.error('[FirebaseSync] closePoll error:', err);
-        return { success: false, error: err.message || 'Failed to close poll.' };
+      let closed = false;
+      if (this.isAvailable && db) {
+        try {
+          const updPromise = db.collection('rooms').doc(cleanCode).collection('polls').doc(pollId).update({
+            status: 'closed',
+            closedAt: firebase.firestore.FieldValue.serverTimestamp()
+          });
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000));
+          await Promise.race([updPromise, timeoutPromise]);
+          closed = true;
+        } catch (e) {
+          console.warn('[FirebaseSync] SDK closePoll fallback to REST:', e.message || e);
+        }
       }
+
+      if (!closed) {
+        try {
+          const patchUrl = `${this._getPollDocUrl(cleanCode, pollId)}?key=${FIREBASE_CONFIG.apiKey}&updateMask.fieldPaths=status`;
+          const resp = await fetch(patchUrl, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: this.packFirestoreFields({ status: 'closed' }) })
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          closed = true;
+        } catch (restErr) {
+          return { success: false, error: restErr.message || 'Failed to close poll.' };
+        }
+      }
+
+      this.latestPolls = (this.latestPolls || []).map((p) =>
+        p.id === pollId ? { ...p, status: 'closed' } : p
+      );
+      this.notifyPollSubscribers(this.latestPolls);
+      return { success: true };
     }
   };
 
