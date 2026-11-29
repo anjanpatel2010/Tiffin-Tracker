@@ -1,6 +1,12 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
 android {
     namespace = "com.tiffin.tracker"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -8,8 +14,8 @@ android {
         applicationId "com.tiffin.tracker"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 50900
-        versionName "5.9.0"
+        versionCode 60000
+        versionName "6.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -19,10 +25,16 @@ android {
     }
     signingConfigs {
         release {
-            storeFile file('release.jks')
-            storePassword 'tiffin12345'
-            keyAlias 'tiffintracker'
-            keyPassword 'tiffin12345'
+            def ksFile = keystoreProperties.getProperty('storeFile') ?: System.getenv('TIFFIN_STORE_FILE') ?: 'release.jks'
+            def ksPass = keystoreProperties.getProperty('storePassword') ?: System.getenv('TIFFIN_STORE_PASSWORD')
+            def ksAlias = keystoreProperties.getProperty('keyAlias') ?: System.getenv('TIFFIN_KEY_ALIAS')
+            def ksKeyPass = keystoreProperties.getProperty('keyPassword') ?: System.getenv('TIFFIN_KEY_PASSWORD')
+            if (ksPass && ksAlias && ksKeyPass) {
+                storeFile file(ksFile)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
         }
     }
     buildTypes {

@@ -52,6 +52,15 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
+        <!-- Custom FCM Messaging Service — receives push notifications in ALL app states -->
+        <service
+            android:name=".TiffinMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- Default Notification Channel metadata for Firebase Cloud Messaging -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"

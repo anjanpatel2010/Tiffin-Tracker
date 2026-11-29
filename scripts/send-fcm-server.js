@@ -86,6 +86,7 @@ function extractTokens(roomData, senderId = '') {
 
 /**
  * Dispatches high-priority FCM notification to an array of tokens using Firebase Admin HTTP v1.
+ * Uses DATA-ONLY payloads so TiffinMessagingService.onMessageReceived() is always called.
  */
 async function sendToTokens(tokens, title, body, senderId = '', roomCode = '', customData = {}) {
   if (!tokens || tokens.length === 0) {
@@ -94,10 +95,6 @@ async function sendToTokens(tokens, title, body, senderId = '', roomCode = '', c
 
   const message = {
     tokens: tokens,
-    notification: {
-      title: title || 'Tiffin Tracker 🍲',
-      body: body || 'New update in your flat'
-    },
     data: {
       title: title || 'Tiffin Tracker 🍲',
       body: body || 'New update in your flat',
@@ -110,15 +107,7 @@ async function sendToTokens(tokens, title, body, senderId = '', roomCode = '', c
       )
     },
     android: {
-      priority: 'high',
-      notification: {
-        channelId: 'tiffin_notifications',
-        sound: 'default',
-        priority: 'high',
-        visibility: 'public',
-        defaultSound: true,
-        defaultVibrateTimings: true
-      }
+      priority: 'high'
     }
   };
 
@@ -272,14 +261,17 @@ function startHttpServer(port = 8080) {
             const notifText = msgBody || notification?.body || 'New message';
 
             if (to && to.length > 20) {
-              // Direct single token send
+              // Direct single token send (data-only)
               const singleMsg = {
                 token: to,
-                notification: { title: notifTitle, body: notifText },
-                data: Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)])),
+                data: {
+                  title: notifTitle,
+                  body: notifText,
+                  timestamp: String(Date.now()),
+                  ...Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)]))
+                },
                 android: {
-                  priority: 'high',
-                  notification: { channelId: 'tiffin_notifications', sound: 'default', priority: 'high', visibility: 'public' }
+                  priority: 'high'
                 }
               };
               const msgId = await messaging.send(singleMsg);
@@ -307,11 +299,14 @@ function startHttpServer(port = 8080) {
 
             const topicMsg = {
               topic: topic,
-              notification: { title: notifTitle, body: notifText },
-              data: Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)])),
+              data: {
+                title: notifTitle,
+                body: notifText,
+                timestamp: String(Date.now()),
+                ...Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)]))
+              },
               android: {
-                priority: 'high',
-                notification: { channelId: 'tiffin_notifications', sound: 'default', priority: 'high', visibility: 'public' }
+                priority: 'high'
               }
             };
             const msgId = await messaging.send(topicMsg);

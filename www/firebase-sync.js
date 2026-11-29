@@ -17,13 +17,16 @@
 
   let db = null;
   let activeUnsubscribe = null;
+  let activePollsUnsubscribe = null;
   let currentRoomCode = null;
 
   const FirebaseSync = {
     isAvailable: false,
     status: 'disconnected',
     listeners: [],
+    pollListeners: [],
     latestSnapshot: null,
+    latestPolls: [],
 
     init() {
       try {
@@ -100,8 +103,13 @@
         try { activeUnsubscribe(); } catch (e) {}
         activeUnsubscribe = null;
       }
+      if (activePollsUnsubscribe) {
+        try { activePollsUnsubscribe(); } catch (e) {}
+        activePollsUnsubscribe = null;
+      }
       currentRoomCode = null;
       this.latestSnapshot = null;
+      this.latestPolls = [];
       console.log('[FirebaseSync] Unsubscribed from real-time room updates.');
     },
 
@@ -122,6 +130,7 @@
 
       // Immediately fetch from server in parallel so we never wait on IndexedDB or offline cache
       this.fetchRoomFromServer(cleanCode);
+      this.subscribePolls(cleanCode);
 
       try {
         const roomRef = db.collection('rooms').doc(cleanCode);
@@ -1484,6 +1493,180 @@
       }
 
       return true;
+    },
+
+    // =========================================================================
+    // POLLS: Real-time Menu Voting & Reminders
+    // =========================================================================
+
+    onPollsChange(callback) {
+      if (typeof callback !== 'function') return;
+      if (!this.pollListeners.includes(callback)) {
+        this.pollListeners.push(callback);
+      }
+      if (this.latestPolls && this.latestPolls.length > 0) {
+        try { callback(this.latestPolls); } catch (e) {}
+      }
+    },
+
+    notifyPollSubscribers(polls) {
+      this.pollListeners.forEach((cb) => {
+        try { cb(polls); } catch (e) { console.error('[FirebaseSync] Poll listener error:', e); }
+      });
+    },
+
+    subscribePolls(roomCode) {
+      if (!this.isAvailable || !db) return;
+      const cleanCode = this.getCleanRoom(roomCode);
+      if (!cleanCode) return;
+
+      if (activePollsUnsubscribe) {
+        try { activePollsUnsubscribe(); } catch (e) {}
+        activePollsUnsubscribe = null;
+      }
+
+      try {
+        activePollsUnsubscribe = db.collection('rooms').doc(cleanCode).collection('polls')
+          .orderBy('createdAt', 'desc')
+          .limit(20)
+          .onSnapshot((snapshot) => {
+            const polls = [];
+            snapshot.forEach((doc) => {
+              polls.push({ id: doc.id, ...doc.data() });
+            });
+            this.latestPolls = polls;
+            this.notifyPollSubscribers(polls);
+          }, (err) => {
+            console.warn('[FirebaseSync] Polls snapshot listener warning:', err);
+          });
+      } catch (err) {
+        console.warn('[FirebaseSync] subscribePolls failed:', err);
+      }
+    },
+
+    async createPoll(roomCode, { question, options, deadlineMinutes = 0, createdBy = '', createdByName = 'Flatmate' }) {
+      if (!this.isAvailable || !db) return { success: false, error: 'Offline / Firestore unavailable.' };
+      const cleanCode = this.getCleanRoom(roomCode);
+      if (!cleanCode) return { success: false, error: 'Invalid room code.' };
+
+      const cleanQuestion = String(question || '').trim();
+      const cleanOptions = (Array.isArray(options) ? options : [])
+        .map((o) => String(o || '').trim())
+        .filter(Boolean);
+
+      if (!cleanQuestion) return { success: false, error: 'Please enter a poll question.' };
+      if (cleanOptions.length < 2) return { success: false, error: 'Please provide at least 2 options.' };
+
+      try {
+        const pollsRef = db.collection('rooms').doc(cleanCode).collection('polls');
+        const activeSnap = await pollsRef.where('status', '==', 'active').get();
+        if (activeSnap.size >= 3) {
+          return { success: false, error: 'Maximum 3 active polls allowed at once. Close an existing poll first.' };
+        }
+
+        const pollId = `poll_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const deadlineTs = deadlineMinutes > 0
+          ? firebase.firestore.Timestamp.fromMillis(Date.now() + Number(deadlineMinutes) * 60 * 1000)
+          : null;
+
+        const roomMembers = (this.latestSnapshot && this.latestSnapshot.roomData && Array.isArray(this.latestSnapshot.roomData.members))
+          ? this.latestSnapshot.roomData.members
+          : [];
+
+        const pollDoc = {
+          id: pollId,
+          question: cleanQuestion,
+          options: cleanOptions.map((label, idx) => ({
+            id: `opt_${idx + 1}`,
+            label,
+            votes: 0
+          })),
+          votes: {},
+          createdBy: String(createdBy || 'member'),
+          createdByName: String(createdByName || 'Flatmate'),
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          deadline: deadlineTs,
+          status: 'active',
+          closedAt: null,
+          reminderCount: 0,
+          lastReminderAt: null,
+          maxReminders: 12,
+          roomCode: cleanCode,
+          totalMembers: roomMembers.length || 1
+        };
+
+        await pollsRef.doc(pollId).set(pollDoc);
+        console.log(`[FirebaseSync] Created poll ${pollId} in room #${cleanCode}`);
+        return { success: true, pollId, poll: pollDoc };
+      } catch (err) {
+        console.error('[FirebaseSync] createPoll error:', err);
+        return { success: false, error: err.message || 'Failed to create poll.' };
+      }
+    },
+
+    async castVote(roomCode, pollId, optionId, memberId, memberName = 'Flatmate') {
+      if (!this.isAvailable || !db) return { success: false, error: 'Offline / Firestore unavailable.' };
+      const cleanCode = this.getCleanRoom(roomCode);
+      if (!cleanCode || !pollId || !optionId || !memberId) {
+        return { success: false, error: 'Missing vote parameters.' };
+      }
+
+      const pollRef = db.collection('rooms').doc(cleanCode).collection('polls').doc(pollId);
+      try {
+        return await db.runTransaction(async (tx) => {
+          const doc = await tx.get(pollRef);
+          if (!doc.exists) return { success: false, error: 'Poll not found.' };
+
+          const data = doc.data() || {};
+          if (data.status !== 'active') {
+            return { success: false, error: 'This poll is already closed.' };
+          }
+          if (data.deadline && typeof data.deadline.toMillis === 'function' && Date.now() >= data.deadline.toMillis()) {
+            tx.update(pollRef, { status: 'closed', closedAt: firebase.firestore.FieldValue.serverTimestamp() });
+            return { success: false, error: 'This poll has expired.' };
+          }
+
+          const votes = { ...(data.votes || {}) };
+          const prevVote = votes[memberId];
+          const prevOptionId = prevVote ? prevVote.optionId : null;
+
+          const options = (Array.isArray(data.options) ? data.options : []).map((opt) => {
+            let count = Number(opt.votes || 0);
+            if (prevOptionId && opt.id === prevOptionId) count = Math.max(0, count - 1);
+            if (opt.id === optionId) count += 1;
+            return { ...opt, votes: count };
+          });
+
+          votes[memberId] = {
+            optionId,
+            memberName: String(memberName || 'Flatmate'),
+            votedAt: Date.now()
+          };
+
+          tx.update(pollRef, { options, votes });
+          return { success: true, options, votes };
+        });
+      } catch (err) {
+        console.error('[FirebaseSync] castVote error:', err);
+        return { success: false, error: err.message || 'Failed to record vote.' };
+      }
+    },
+
+    async closePoll(roomCode, pollId) {
+      if (!this.isAvailable || !db) return { success: false, error: 'Offline / Firestore unavailable.' };
+      const cleanCode = this.getCleanRoom(roomCode);
+      if (!cleanCode || !pollId) return { success: false, error: 'Invalid poll.' };
+
+      try {
+        await db.collection('rooms').doc(cleanCode).collection('polls').doc(pollId).update({
+          status: 'closed',
+          closedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        return { success: true };
+      } catch (err) {
+        console.error('[FirebaseSync] closePoll error:', err);
+        return { success: false, error: err.message || 'Failed to close poll.' };
+      }
     }
   };
 

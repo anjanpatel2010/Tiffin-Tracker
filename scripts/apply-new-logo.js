@@ -2,146 +2,128 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 
-// 1. Concept A Full SVG
+// Shared SVG definitions and artwork for Option 1C (Aligned Emerald Dabba + Gold ₹ Tag)
+const sharedDefs = `
+    <linearGradient id="steelGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#dbe7f3"/>
+    </linearGradient>
+
+    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="55%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+
+    <linearGradient id="claspGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+
+    <linearGradient id="goldTagGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="45%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+
+    <radialGradient id="emeraldGlow" cx="44%" cy="52%" r="44%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="goldGlow" cx="74%" cy="56%" r="32%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>`;
+
+const dabbaArtwork = `
+  <!-- Ambient Glows -->
+  <circle cx="218" cy="264" r="195" fill="url(#emeraldGlow)"/>
+  <circle cx="378" cy="296" r="150" fill="url(#goldGlow)"/>
+
+  <!-- Optically Centered Group (bounds x: 74..438, y: 108..398, center ~256,253) -->
+  <g transform="translate(4, 14)">
+    <!-- Top Carry Handle (centered on dabba cx=206) -->
+    <path d="M 158 148 C 158 90, 254 90, 254 148"
+          fill="none"
+          stroke="url(#steelGrad)"
+          stroke-width="20"
+          stroke-linecap="round"/>
+
+    <!-- Three Equal-Width Tiers (Breakfast, Lunch, Dinner) -->
+    <rect x="104" y="156" width="204" height="64" rx="21" fill="url(#steelGrad)"/>
+    <line x1="128" y1="165" x2="284" y2="165" stroke="rgba(255,255,255,0.65)" stroke-width="2.5" stroke-linecap="round"/>
+
+    <rect x="104" y="238" width="204" height="64" rx="21" fill="url(#emeraldGrad)"/>
+    <line x1="128" y1="247" x2="284" y2="247" stroke="rgba(255,255,255,0.45)" stroke-width="2.5" stroke-linecap="round"/>
+
+    <rect x="104" y="320" width="204" height="64" rx="21" fill="url(#steelGrad)"/>
+    <line x1="128" y1="329" x2="284" y2="329" stroke="rgba(255,255,255,0.55)" stroke-width="2.5" stroke-linecap="round"/>
+
+    <!-- Brushed Steel Side Clasps (both left & right visible) -->
+    <path d="M 94 188 L 78 188 L 78 352 L 94 352"
+          fill="none"
+          stroke="url(#claspGrad)"
+          stroke-width="16"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+    <path d="M 318 188 L 334 188 L 334 352 L 318 352"
+          fill="none"
+          stroke="url(#claspGrad)"
+          stroke-width="16"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+
+    <!-- Attached Gold ₹ Price Tag hanging from top-right clasp -->
+    <g transform="translate(376, 198) rotate(9)">
+      <path d="M -25 0 L 25 0 L 52 32 L 52 170 A 18 18 0 0 1 34 188 L -34 188 A 18 18 0 0 1 -52 170 L -52 32 Z"
+            fill="url(#goldTagGrad)"
+            stroke="#070d14"
+            stroke-width="13"
+            stroke-linejoin="round"/>
+      <circle cx="0" cy="28" r="10.5" fill="#070d14"/>
+      <path d="M -23 73 L 24 73 M -23 98 L 20 98 M -9 73 C 16 73, 16 119, -18 121 L 20 156"
+            fill="none"
+            stroke="#05080c"
+            stroke-width="14"
+            stroke-linecap="round"
+            stroke-linejoin="round"/>
+    </g>
+
+    <!-- Steel Ring connecting right clasp elbow directly into tag eyelet -->
+    <path d="M 334 188 C 357 186, 372 199, 371 224"
+          fill="none"
+          stroke="#cbd5e1"
+          stroke-width="8"
+          stroke-linecap="round"/>
+  </g>`;
+
+// 1. Concept 1C Full SVG
 const svgFull = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bgGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="50%" stop-color="#090D16"/>
-      <stop offset="100%" stop-color="#030712"/>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0c151f"/>
+      <stop offset="55%" stop-color="#070d14"/>
+      <stop offset="100%" stop-color="#05080c"/>
     </linearGradient>
-
-    <linearGradient id="tierGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#10B981"/>
-      <stop offset="50%" stop-color="#06B6D4"/>
-      <stop offset="100%" stop-color="#3B82F6"/>
-    </linearGradient>
-
-    <linearGradient id="handleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="50%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#60A5FA"/>
-    </linearGradient>
-
-    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FDE68A"/>
-      <stop offset="40%" stop-color="#F59E0B"/>
-      <stop offset="100%" stop-color="#D97706"/>
-    </linearGradient>
-
-    <radialGradient id="ambGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#06B6D4" stop-opacity="0"/>
-    </radialGradient>
+    ${sharedDefs}
   </defs>
 
   <!-- App Icon Squircle Background -->
-  <rect x="0" y="0" width="512" height="512" rx="114" fill="url(#bgGrad1)"/>
-  <rect x="1" y="1" width="510" height="510" rx="113" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+  <rect x="0" y="0" width="512" height="512" rx="114" fill="url(#bgGrad)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="112.5" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="3"/>
 
-  <!-- Soft Ambient Glow behind tiers -->
-  <circle cx="256" cy="270" r="170" fill="url(#ambGlow)"/>
-
-  <!-- TOP HANDLE (Arch forming top of 'T') -->
-  <path d="M 180 168 C 180 114, 332 114, 332 168" 
-        fill="none" 
-        stroke="url(#handleGrad)" 
-        stroke-width="22" 
-        stroke-linecap="round"/>
-
-  <!-- THREE TIERS (Breakfast, Lunch, Dinner) -->
-  <rect x="168" y="196" width="176" height="38" rx="19" fill="url(#tierGrad)"/>
-  <line x1="190" y1="202" x2="322" y2="202" stroke="rgba(255,255,255,0.4)" stroke-width="2.5" stroke-linecap="round"/>
-
-  <rect x="146" y="250" width="220" height="42" rx="21" fill="url(#tierGrad)"/>
-  <line x1="172" y1="256" x2="340" y2="256" stroke="rgba(255,255,255,0.35)" stroke-width="2.5" stroke-linecap="round"/>
-
-  <rect x="124" y="308" width="264" height="46" rx="23" fill="url(#tierGrad)"/>
-  <line x1="154" y1="314" x2="358" y2="314" stroke="rgba(255,255,255,0.3)" stroke-width="2.5" stroke-linecap="round"/>
-
-  <!-- CENTRAL PLATINUM LOCKING SPINE (Stem of 'T') -->
-  <rect x="246" y="152" width="20" height="230" rx="10" fill="#FFFFFF"/>
-  <rect x="246" y="152" width="20" height="230" rx="10" fill="none" stroke="rgba(0,0,0,0.15)" stroke-width="1.5"/>
-
-  <!-- GOLDEN BALANCE RIVET (Center of Gravity / Financial Transparency) -->
-  <circle cx="256" cy="271" r="16" fill="url(#goldGrad)"/>
-  <circle cx="256" cy="271" r="7" fill="#090D16"/>
-  <circle cx="256" cy="271" r="3" fill="#FDE68A"/>
-
-  <!-- Sleek Base Cradle Arc (Thali / Communal Plate) -->
-  <path d="M 160 382 C 200 404, 312 404, 352 382" 
-        fill="none" 
-        stroke="url(#goldGrad)" 
-        stroke-width="5" 
-        stroke-linecap="round"
-        opacity="0.85"/>
+  ${dabbaArtwork}
 </svg>`;
 
-// 2. Adaptive Foreground SVG (Transparent background, centered in safe zone)
+// 2. Adaptive Foreground SVG (Transparent background, scaled into 66% Android safe zone)
 const svgForeground = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="tierGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#10B981"/>
-      <stop offset="50%" stop-color="#06B6D4"/>
-      <stop offset="100%" stop-color="#3B82F6"/>
-    </linearGradient>
-
-    <linearGradient id="handleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="50%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#60A5FA"/>
-    </linearGradient>
-
-    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FDE68A"/>
-      <stop offset="40%" stop-color="#F59E0B"/>
-      <stop offset="100%" stop-color="#D97706"/>
-    </linearGradient>
-
-    <radialGradient id="ambGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.25"/>
-      <stop offset="100%" stop-color="#06B6D4" stop-opacity="0"/>
-    </radialGradient>
+    ${sharedDefs}
   </defs>
 
-  <!-- Centered in 512x512 safe zone -->
-  <g transform="translate(0, 0)">
-    <!-- Soft Ambient Glow -->
-    <circle cx="256" cy="270" r="170" fill="url(#ambGlow)"/>
-
-    <!-- TOP HANDLE -->
-    <path d="M 180 168 C 180 114, 332 114, 332 168" 
-          fill="none" 
-          stroke="url(#handleGrad)" 
-          stroke-width="22" 
-          stroke-linecap="round"/>
-
-    <!-- THREE TIERS -->
-    <rect x="168" y="196" width="176" height="38" rx="19" fill="url(#tierGrad)"/>
-    <line x1="190" y1="202" x2="322" y2="202" stroke="rgba(255,255,255,0.4)" stroke-width="2.5" stroke-linecap="round"/>
-
-    <rect x="146" y="250" width="220" height="42" rx="21" fill="url(#tierGrad)"/>
-    <line x1="172" y1="256" x2="340" y2="256" stroke="rgba(255,255,255,0.35)" stroke-width="2.5" stroke-linecap="round"/>
-
-    <rect x="124" y="308" width="264" height="46" rx="23" fill="url(#tierGrad)"/>
-    <line x1="154" y1="314" x2="358" y2="314" stroke="rgba(255,255,255,0.3)" stroke-width="2.5" stroke-linecap="round"/>
-
-    <!-- CENTRAL PLATINUM LOCKING SPINE -->
-    <rect x="246" y="152" width="20" height="230" rx="10" fill="#FFFFFF"/>
-    <rect x="246" y="152" width="20" height="230" rx="10" fill="none" stroke="rgba(0,0,0,0.15)" stroke-width="1.5"/>
-
-    <!-- GOLDEN BALANCE RIVET -->
-    <circle cx="256" cy="271" r="16" fill="url(#goldGrad)"/>
-    <circle cx="256" cy="271" r="7" fill="#090D16"/>
-    <circle cx="256" cy="271" r="3" fill="#FDE68A"/>
-
-    <!-- Base Cradle Arc -->
-    <path d="M 160 382 C 200 404, 312 404, 352 382" 
-          fill="none" 
-          stroke="url(#goldGrad)" 
-          stroke-width="5" 
-          stroke-linecap="round"
-          opacity="0.85"/>
+  <g transform="translate(256, 256) scale(0.84) translate(-256, -256)">
+    ${dabbaArtwork}
   </g>
 </svg>`;
 
@@ -163,10 +145,10 @@ async function generateAll() {
   const bgXmlPath = 'android/app/src/main/res/values/ic_launcher_background.xml';
   fs.writeFileSync(bgXmlPath, `<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#090D16</color>
+    <color name="ic_launcher_background">#070d14</color>
 </resources>
 `, 'utf8');
-  console.log('✓ ic_launcher_background set to #090D16');
+  console.log('✓ ic_launcher_background set to #070d14');
 
   console.log('--- Step 3: Generating Android Launcher Mipmaps ---');
   const densities = [
@@ -233,9 +215,9 @@ async function generateAll() {
       <svg width="${s.w}" height="${s.h}">
         <defs>
           <linearGradient id="spBg" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stop-color="#0F172A"/>
-            <stop offset="50%" stop-color="#090D16"/>
-            <stop offset="100%" stop-color="#030712"/>
+            <stop offset="0%" stop-color="#0c151f"/>
+            <stop offset="55%" stop-color="#070d14"/>
+            <stop offset="100%" stop-color="#05080c"/>
           </linearGradient>
         </defs>
         <rect width="${s.w}" height="${s.h}" fill="url(#spBg)"/>

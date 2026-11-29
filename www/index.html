@@ -20,7 +20,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 
-  <link rel="stylesheet" href="styles.css?v=5.9.0">
+  <link rel="stylesheet" href="styles.css?v=6.0.0">
 </head>
 <body>
   <!-- Luxury Startup Animation (Fast & Smooth Brand Reveal) -->
@@ -126,6 +126,20 @@
         </div>
       </div>
 
+      <!-- Pending Tiffin Menu Poll Alert Banner -->
+      <div id="pendingPollBanner" class="admin-join-banner poll-alert-banner" style="display:none;">
+        <div class="admin-join-icon-wrap" style="color:var(--amber);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+        </div>
+        <div class="admin-join-text">
+          <strong id="pendingPollBannerTitle">📊 Menu Poll Waiting for Your Vote!</strong>
+          <span id="pendingPollBannerDesc">Tap to cast your vote on today's tiffin menu.</span>
+        </div>
+        <div class="admin-join-actions">
+          <button id="pendingPollVoteNowBtn" class="pill-btn-solid btn-xs" type="button">Vote Now</button>
+        </div>
+      </div>
+
       <!-- ========================================== -->
       <!-- TAB 1: DAILY MEAL LOGGER (Mobile-First)     -->
       <!-- ========================================== -->
@@ -158,6 +172,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13" style="color:var(--emerald)"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
               <span id="dateStripMonthName">Oct 2026</span>
               <span class="chip-chevron">▾</span>
+            </button>
+            <button id="openPollsModalBtn" class="action-chip poll-chip" title="Tiffin Menu Polls">
+              <span>📊 Menu Polls</span>
+              <span id="activePollBadge" class="poll-count-badge" style="display:none;">0</span>
             </button>
             <div class="date-picker-wrap">
               <label for="daySelectInput" class="visually-hidden">Select Date</label>
@@ -1181,6 +1199,69 @@
     </div>
 
 
+    <!-- ========================================== -->
+    <!-- MODAL: TIFFIN MENU POLLS & VOTING          -->
+    <!-- ========================================== -->
+    <div id="pollsModal" class="modal-backdrop">
+      <div class="modal-box modal-lg polls-modal-box">
+        <div class="modal-header">
+          <div class="card-title-wrap">
+            <span style="font-size:18px;">📊</span>
+            <h3 class="modal-title">Tiffin Menu Polls</h3>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button id="toggleCreatePollBtn" class="pill-btn-solid btn-xs" type="button">+ New Poll</button>
+            <button id="closePollsModalBtn" class="modal-close-btn" type="button" aria-label="Close">✕</button>
+          </div>
+        </div>
+
+        <div class="modal-body polls-modal-body">
+          <!-- Create Poll Form (toggled via + New Poll) -->
+          <form id="createPollForm" class="poll-create-card" style="display:none;">
+            <h4 class="poll-create-heading">Launch a Menu Poll</h4>
+            <p class="poll-create-sub">All flatmates get an instant push alert. Non-voters are reminded every 5 minutes.</p>
+
+            <label class="poll-field-label" for="pollQuestionInput">Question</label>
+            <input type="text" id="pollQuestionInput" class="poll-input" placeholder="e.g. What should be tonight's tiffin sabzi?" maxlength="120" required>
+
+            <label class="poll-field-label">Menu Options (2–6)</label>
+            <div id="pollOptionsInputs" class="poll-options-inputs">
+              <div class="poll-opt-input-row">
+                <input type="text" class="poll-input poll-opt-input" placeholder="Option 1 (e.g. Paneer Butter Masala)" maxlength="60" required>
+              </div>
+              <div class="poll-opt-input-row">
+                <input type="text" class="poll-input poll-opt-input" placeholder="Option 2 (e.g. Chole Bhature)" maxlength="60" required>
+              </div>
+            </div>
+
+            <div class="poll-form-toolbar">
+              <button type="button" id="addPollOptionBtn" class="pill-btn-ghost btn-xs">+ Add Option</button>
+              <div class="poll-deadline-wrap">
+                <label for="pollDeadlineSelect" class="poll-deadline-label">Auto-close:</label>
+                <select id="pollDeadlineSelect" class="poll-select">
+                  <option value="0">Manual</option>
+                  <option value="15">15 min</option>
+                  <option value="30">30 min</option>
+                  <option value="60" selected>1 hour</option>
+                  <option value="120">2 hours</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="poll-form-actions">
+              <button type="button" id="cancelCreatePollBtn" class="pill-btn-ghost btn-sm">Cancel</button>
+              <button type="submit" id="launchPollSubmitBtn" class="primary-btn btn-sm glow-btn">🚀 Launch & Notify All</button>
+            </div>
+          </form>
+
+          <!-- Polls List -->
+          <div id="pollsListContainer" class="polls-list-container">
+            <div class="polls-empty-state">No polls yet. Tap "+ New Poll" to ask your flatmates!</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- MODAL: APK IN-APP UPDATE NOTIFICATION -->
     <div id="appUpdateModal" class="modal-backdrop update-modal-backdrop" style="display:none; z-index:99999;">
       <div class="modal-box update-modal-window morphe-update-card">
@@ -1197,7 +1278,7 @@
         <div class="morphe-version-badge">
           <span id="updateCurrentVersionTag" class="morphe-chip-current">v5.7.8</span>
           <span class="morphe-version-arrow">➔</span>
-          <span id="updateVersionTag" class="morphe-chip-latest">v5.9.0</span>
+          <span id="updateVersionTag" class="morphe-chip-latest">v6.0.0</span>
           <span class="morphe-latest-pill">LATEST</span>
         </div>
 
@@ -1267,19 +1348,19 @@
   </div>
 
   <!-- Firebase Cloud Realtime Engine -->
-  <script src="firebase-app.js?v=5.9.0"></script>
-  <script src="firebase-firestore.js?v=5.9.0"></script>
+  <script src="firebase-app.js?v=6.0.0"></script>
+  <script src="firebase-firestore.js?v=6.0.0"></script>
   <!-- FCM Dispatcher Bridge -->
-  <script src="fcm-dispatcher.js?v=5.9.0"></script>
+  <script src="fcm-dispatcher.js?v=6.0.0"></script>
   <!-- Native Device Bridge (Status bar, Insets, Back Button, Local Notifications, Push Notifications) -->
-  <script src="native-bridge.js?v=5.9.0"></script>
+  <script src="native-bridge.js?v=6.0.0"></script>
   <!-- QR Generator Script -->
-  <script src="qr.js?v=5.9.0"></script>
+  <script src="qr.js?v=6.0.0"></script>
   <!-- Firebase Cloud Sync Bridge -->
-  <script src="firebase-sync.js?v=5.9.0"></script>
+  <script src="firebase-sync.js?v=6.0.0"></script>
   <!-- Main Application Logic -->
-  <script src="app.js?v=5.9.0"></script>
+  <script src="app.js?v=6.0.0"></script>
   <!-- In-App Auto Update Sentinel -->
-  <script src="updater.js?v=5.9.0"></script>
+  <script src="updater.js?v=6.0.0"></script>
 </body>
 </html>

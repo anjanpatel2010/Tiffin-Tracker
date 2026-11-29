@@ -9,8 +9,11 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
@@ -67,7 +70,7 @@ public class MainActivity extends BridgeActivity {
         try {
             crashlytics = FirebaseCrashlytics.getInstance();
             crashlytics.setCrashlyticsCollectionEnabled(true);
-            crashlytics.setCustomKey("app_version", "5.9.0");
+            crashlytics.setCustomKey("app_version", "6.0.0");
             crashlytics.setCustomKey("build_type", "release");
         } catch (Exception e) {
             Log.w(TAG, "Firebase Crashlytics initialization warning: " + e.getMessage());
@@ -140,10 +143,17 @@ public class MainActivity extends BridgeActivity {
         // 6. Schedule Background WorkManager Update Checker (Checks even when app is killed)
         scheduleBackgroundUpdateCheck();
 
-        // 7. Handle notification click if app was launched from an update alert
+        // 7. Handle notification click if app was launched from an update alert or FCM push
         handleUpdateNotificationIntent(getIntent());
+        handleFcmNotificationIntent(getIntent());
 
-        // 8. Conclude app startup trace
+        // 8. Inject native FCM token into WebView (handles token refresh when app was killed)
+        injectNativeFcmToken();
+
+        // 9. Prompt user to disable battery optimization (critical for OEM devices)
+        promptBatteryOptimization();
+
+        // 10. Conclude app startup trace
         if (startupTrace != null) {
             try {
                 startupTrace.stop();
@@ -156,6 +166,14 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleUpdateNotificationIntent(intent);
+        handleFcmNotificationIntent(intent);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        // Re-inject FCM token on every resume in case it was refreshed while app was backgrounded
+        injectNativeFcmToken();
     }
 
     private void handleUpdateNotificationIntent(Intent intent) {
@@ -306,6 +324,110 @@ public class MainActivity extends BridgeActivity {
                 Log.d(TAG, "POST_NOTIFICATIONS permission granted by user.");
             } else {
                 Log.w(TAG, "POST_NOTIFICATIONS permission denied by user.");
+            }
+        }
+    }
+
+    /**
+     * Handle FCM push notification intents (deep-link to poll or specific screen).
+     * Called when app is launched or resumed from tapping a notification built by TiffinMessagingService.
+     */
+    private void handleFcmNotificationIntent(Intent intent) {
+        if (intent == null) return;
+
+        String type = intent.getStringExtra("type");
+        String roomCode = intent.getStringExtra("roomCode");
+        String pollId = intent.getStringExtra("pollId");
+
+        if (type == null && pollId == null) return;
+
+        Log.d(TAG, "FCM notification tap — type: " + type + ", roomCode: " + roomCode + ", pollId: " + pollId);
+
+        if (bridge != null && bridge.getWebView() != null) {
+            bridge.getWebView().postDelayed(() -> {
+                String js;
+                if (pollId != null && !pollId.isEmpty()) {
+                    // Deep-link to poll view
+                    js = "window.location.hash = '#poll/" + pollId.replace("'", "\\'") + "';";
+                } else if ("member_joined".equals(type) || "member_left".equals(type) || "member_kicked".equals(type)) {
+                    js = "window.location.hash = '#view-logger';";
+                } else {
+                    js = "window.location.hash = '#view-logger';";
+                }
+                bridge.getWebView().evaluateJavascript(js, null);
+            }, 1200);
+        }
+
+        // Clear the intent extras so we don't re-handle on configuration change
+        intent.removeExtra("type");
+        intent.removeExtra("pollId");
+    }
+
+    /**
+     * Inject the native FCM token into the WebView's localStorage.
+     * This handles the case where TiffinMessagingService.onNewToken() fired
+     * while the app was killed — the token is stored in SharedPreferences,
+     * and we push it to the WebView so firebase-sync.js can register it in Firestore.
+     */
+    private void injectNativeFcmToken() {
+        if (bridge == null || bridge.getWebView() == null) return;
+
+        String nativeToken = TiffinMessagingService.getCachedToken(this);
+        if (nativeToken == null || nativeToken.isEmpty()) return;
+
+        boolean wasRefreshed = TiffinMessagingService.wasTokenRefreshed(this);
+        final String token = nativeToken;
+
+        bridge.getWebView().postDelayed(() -> {
+            // Always set the token in localStorage; the JS layer will sync to Firestore
+            String js = String.format(
+                "localStorage.setItem('tiffin_fcm_token', '%s');" +
+                "if (window.FirebaseSync && typeof window.FirebaseSync.registerFcmToken === 'function') {" +
+                "  window.FirebaseSync.registerFcmToken('%s');" +
+                "  console.log('[NativeBridge] FCM token injected from native SharedPreferences');" +
+                "}",
+                token.replace("'", "\\'"),
+                token.replace("'", "\\'")
+            );
+            bridge.getWebView().evaluateJavascript(js, null);
+        }, 2000);
+
+        if (wasRefreshed) {
+            TiffinMessagingService.markTokenSynced(this);
+            Log.d(TAG, "Injected refreshed FCM token into WebView for Firestore sync.");
+        }
+    }
+
+    /**
+     * Prompt the user to exempt Tiffin Tracker from battery optimization.
+     * Critical for OEM devices (Xiaomi, Samsung, Oppo, Vivo, etc.) that aggressively
+     * kill background services and block FCM delivery.
+     * Only prompts once — subsequent launches skip if already exempted.
+     */
+    private void promptBatteryOptimization() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                    // Check if we've already asked the user (don't nag every launch)
+                    boolean alreadyAsked = getSharedPreferences("tiffin_fcm_prefs", MODE_PRIVATE)
+                        .getBoolean("battery_opt_asked", false);
+
+                    if (!alreadyAsked) {
+                        Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(intent);
+
+                        getSharedPreferences("tiffin_fcm_prefs", MODE_PRIVATE)
+                            .edit()
+                            .putBoolean("battery_opt_asked", true)
+                            .apply();
+
+                        Log.d(TAG, "Prompted user to disable battery optimization for reliable notifications.");
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Battery optimization prompt warning: " + e.getMessage());
             }
         }
     }

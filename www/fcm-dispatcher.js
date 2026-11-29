@@ -84,6 +84,21 @@
       }
 
       return true;
+    },
+
+    async sendPollNotification(roomCode, pollId, question, senderId = 'member', senderName = 'Flatmate') {
+      return this.sendToRoom(
+        roomCode,
+        `📊 New Tiffin Poll from ${senderName}`,
+        question || 'Vote on today\'s tiffin menu!',
+        {
+          type: 'poll_created',
+          pollId: String(pollId || ''),
+          tag: `poll-${pollId || Date.now()}`,
+          senderId: String(senderId || 'member'),
+          senderName: String(senderName || 'Flatmate')
+        }
+      );
     }
   };
 

@@ -25,6 +25,8 @@ scripts/create-fcm-config.js
 *.key
 *.p12
 *.jks
+keystore.properties
+android/keystore.properties
 
 # Editor / IDE directories
 .vscode/

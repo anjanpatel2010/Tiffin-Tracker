@@ -7,7 +7,7 @@
   'use strict';
 
   // --- Application Version & Automatic Cache Sentinel ---
-  const APP_VERSION = '5.9.0';
+  const APP_VERSION = '6.0.0';
 
   // --- Firebase Crashlytics Runtime Error Tracker ---
   window.addEventListener('error', (event) => {
@@ -2924,6 +2924,13 @@
   function handleUrlHash() {
     const raw = (window.location.hash || '').replace('#', '').trim();
     if (!raw) return;
+    if (raw === 'polls' || raw.startsWith('poll/')) {
+      const pollId = raw.startsWith('poll/') ? raw.slice(5) : null;
+      if (typeof openPollsModal === 'function') {
+        openPollsModal(pollId);
+      }
+      return;
+    }
     if (raw === 'month-modal') {
       const modal = document.getElementById('monthPickerModal');
       if (modal) {
@@ -6296,6 +6303,301 @@
     }
   }
 
+  // =========================================================================
+  // TIFFIN MENU POLLS UI & REAL-TIME VOTING
+  // =========================================================================
+  let highlightedPollId = null;
+
+  function getPollIdentity() {
+    const roomCode = (RoomManager.session?.roomCode || RoomManager.activeRoom?.code || SyncEngine.roomCode || '').trim().toUpperCase();
+    const memberId = RoomManager.session?.memberId || RoomManager.session?.id || (SyncEngine.identity ? SyncEngine.identity.toLowerCase().replace(/[^a-z0-9_-]/g, '_') : 'member');
+    const memberName = RoomManager.session?.name || SyncEngine.identity || 'Flatmate';
+    const isAdmin = typeof RoomManager.isAdmin === 'function' ? RoomManager.isAdmin() : (RoomManager.session?.role === 'admin');
+    return { roomCode, memberId, memberName, isAdmin };
+  }
+
+  function openPollsModal(pollId = null) {
+    highlightedPollId = pollId || null;
+    const modal = document.getElementById('pollsModal');
+    if (modal) {
+      modal.classList.add('active');
+      const polls = (window.FirebaseSync && Array.isArray(window.FirebaseSync.latestPolls))
+        ? window.FirebaseSync.latestPolls
+        : [];
+      renderPolls(polls);
+    }
+  }
+
+  function renderPolls(polls = []) {
+    const listEl = document.getElementById('pollsListContainer');
+    const badgeEl = document.getElementById('activePollBadge');
+    const bannerEl = document.getElementById('pendingPollBanner');
+    const bannerTitleEl = document.getElementById('pendingPollBannerTitle');
+    const bannerDescEl = document.getElementById('pendingPollBannerDesc');
+
+    const { roomCode, memberId, memberName, isAdmin } = getPollIdentity();
+    const activePolls = polls.filter((p) => p.status === 'active');
+
+    if (badgeEl) {
+      if (activePolls.length > 0) {
+        badgeEl.textContent = String(activePolls.length);
+        badgeEl.style.display = 'inline-flex';
+      } else {
+        badgeEl.style.display = 'none';
+      }
+    }
+
+    const unvotedPoll = activePolls.find((p) => !(p.votes && p.votes[memberId]));
+    if (bannerEl) {
+      if (unvotedPoll) {
+        if (bannerTitleEl) bannerTitleEl.textContent = `📊 Menu Poll: ${unvotedPoll.question}`;
+        if (bannerDescEl) bannerDescEl.textContent = `Asked by ${unvotedPoll.createdByName || 'Flatmate'} • Tap Vote Now`;
+        bannerEl.style.display = 'flex';
+        bannerEl.dataset.pollId = unvotedPoll.id;
+      } else {
+        bannerEl.style.display = 'none';
+      }
+    }
+
+    if (!listEl) return;
+    if (!polls || polls.length === 0) {
+      listEl.innerHTML = '<div class="polls-empty-state">No polls yet. Tap "+ New Poll" to ask your flatmates!</div>';
+      return;
+    }
+
+    listEl.innerHTML = '';
+    polls.forEach((poll) => {
+      const card = document.createElement('div');
+      card.className = 'poll-card' + (highlightedPollId && poll.id === highlightedPollId ? ' is-highlighted' : '');
+
+      const votesMap = poll.votes || {};
+      const myVote = votesMap[memberId] ? votesMap[memberId].optionId : null;
+      const options = Array.isArray(poll.options) ? poll.options : [];
+      const totalVotes = options.reduce((sum, o) => sum + Number(o.votes || 0), 0);
+      const isClosed = poll.status !== 'active';
+
+      const header = document.createElement('div');
+      header.className = 'poll-card-header';
+      const qEl = document.createElement('h4');
+      qEl.className = 'poll-card-question';
+      qEl.textContent = poll.question || 'Tiffin Menu Poll';
+      const statusPill = document.createElement('span');
+      statusPill.className = `poll-status-pill ${isClosed ? 'closed' : 'active'}`;
+      statusPill.textContent = isClosed ? 'Closed' : 'Active';
+      header.appendChild(qEl);
+      header.appendChild(statusPill);
+      card.appendChild(header);
+
+      const meta = document.createElement('div');
+      meta.className = 'poll-card-meta';
+      const remCount = Number(poll.reminderCount || 0);
+      meta.textContent = `By ${poll.createdByName || 'Flatmate'} • ${totalVotes} vote${totalVotes === 1 ? '' : 's'}${remCount > 0 ? ` • ${remCount} reminder${remCount === 1 ? '' : 's'} sent` : ''}`;
+      card.appendChild(meta);
+
+      const optsList = document.createElement('div');
+      optsList.className = 'poll-options-list';
+
+      options.forEach((opt) => {
+        const optVotes = Number(opt.votes || 0);
+        const pct = totalVotes > 0 ? Math.round((optVotes / totalVotes) * 100) : 0;
+        const isSelected = myVote === opt.id;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'poll-option-btn' + (isSelected ? ' selected' : '');
+        btn.disabled = isClosed;
+
+        const bar = document.createElement('div');
+        bar.className = 'poll-option-bar';
+        bar.style.width = `${pct}%`;
+        btn.appendChild(bar);
+
+        const content = document.createElement('div');
+        content.className = 'poll-option-content';
+        const lbl = document.createElement('span');
+        lbl.className = 'poll-option-label';
+        lbl.textContent = `${isSelected ? '✓ ' : ''}${opt.label}`;
+        const stats = document.createElement('span');
+        stats.className = 'poll-option-stats';
+        stats.textContent = `${optVotes} (${pct}%)`;
+        content.appendChild(lbl);
+        content.appendChild(stats);
+        btn.appendChild(content);
+
+        const voterNames = Object.values(votesMap)
+          .filter((v) => v && v.optionId === opt.id && v.memberName)
+          .map((v) => v.memberName);
+        if (voterNames.length > 0) {
+          const votersEl = document.createElement('div');
+          votersEl.className = 'poll-option-voters';
+          votersEl.textContent = voterNames.join(', ');
+          btn.appendChild(votersEl);
+        }
+
+        if (!isClosed) {
+          btn.addEventListener('click', async () => {
+            if (!roomCode || !window.FirebaseSync) return;
+            triggerHaptic();
+            btn.disabled = true;
+            const res = await window.FirebaseSync.castVote(roomCode, poll.id, opt.id, memberId, memberName);
+            if (res && res.success) {
+              showToast(`Voted for "${opt.label}"`, 'success', 1800);
+            } else {
+              showToast(res?.error || 'Could not record vote', 'error');
+              btn.disabled = false;
+            }
+          });
+        }
+
+        optsList.appendChild(btn);
+      });
+
+      card.appendChild(optsList);
+
+      const canClose = !isClosed && (isAdmin || poll.createdBy === memberId);
+      if (canClose) {
+        const footer = document.createElement('div');
+        footer.className = 'poll-card-footer';
+        const hint = document.createElement('span');
+        hint.className = 'poll-card-meta';
+        hint.textContent = myVote ? 'Tap another option to change vote' : 'Tap an option to vote';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'pill-btn-ghost btn-xs';
+        closeBtn.textContent = 'Close Poll';
+        closeBtn.addEventListener('click', async () => {
+          if (!roomCode || !window.FirebaseSync) return;
+          const res = await window.FirebaseSync.closePoll(roomCode, poll.id);
+          if (res && res.success) showToast('Poll closed', 'info');
+        });
+        footer.appendChild(hint);
+        footer.appendChild(closeBtn);
+        card.appendChild(footer);
+      }
+
+      listEl.appendChild(card);
+    });
+  }
+
+  function setupPollControls() {
+    const modal = document.getElementById('pollsModal');
+    const openBtn = document.getElementById('openPollsModalBtn');
+    const closeBtn = document.getElementById('closePollsModalBtn');
+    const voteNowBtn = document.getElementById('pendingPollVoteNowBtn');
+    const toggleCreateBtn = document.getElementById('toggleCreatePollBtn');
+    const cancelCreateBtn = document.getElementById('cancelCreatePollBtn');
+    const createForm = document.getElementById('createPollForm');
+    const addOptBtn = document.getElementById('addPollOptionBtn');
+    const optsContainer = document.getElementById('pollOptionsInputs');
+
+    if (openBtn) openBtn.addEventListener('click', () => { triggerHaptic(); openPollsModal(); });
+    if (voteNowBtn) {
+      voteNowBtn.addEventListener('click', () => {
+        triggerHaptic();
+        const bannerEl = document.getElementById('pendingPollBanner');
+        openPollsModal(bannerEl?.dataset?.pollId || null);
+      });
+    }
+    if (closeBtn && modal) {
+      closeBtn.addEventListener('click', () => modal.classList.remove('active'));
+    }
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.classList.remove('active');
+      });
+    }
+
+    if (toggleCreateBtn && createForm) {
+      toggleCreateBtn.addEventListener('click', () => {
+        const isHidden = createForm.style.display === 'none';
+        createForm.style.display = isHidden ? 'flex' : 'none';
+      });
+    }
+    if (cancelCreateBtn && createForm) {
+      cancelCreateBtn.addEventListener('click', () => {
+        createForm.style.display = 'none';
+      });
+    }
+
+    if (addOptBtn && optsContainer) {
+      addOptBtn.addEventListener('click', () => {
+        const count = optsContainer.querySelectorAll('.poll-opt-input-row').length;
+        if (count >= 6) {
+          showToast('Maximum 6 options allowed', 'warning');
+          return;
+        }
+        const row = document.createElement('div');
+        row.className = 'poll-opt-input-row';
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'poll-input poll-opt-input';
+        inp.placeholder = `Option ${count + 1}`;
+        inp.maxLength = 60;
+        inp.required = true;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'poll-opt-remove-btn';
+        rm.textContent = '✕';
+        rm.addEventListener('click', () => row.remove());
+        row.appendChild(inp);
+        row.appendChild(rm);
+        optsContainer.appendChild(row);
+      });
+    }
+
+    if (createForm) {
+      createForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const { roomCode, memberId, memberName } = getPollIdentity();
+        if (!roomCode) {
+          showToast('Join or create a flat first!', 'warning');
+          return;
+        }
+
+        const qInput = document.getElementById('pollQuestionInput');
+        const deadlineSelect = document.getElementById('pollDeadlineSelect');
+        const submitBtn = document.getElementById('launchPollSubmitBtn');
+
+        const question = qInput ? qInput.value.trim() : '';
+        const options = Array.from(createForm.querySelectorAll('.poll-opt-input'))
+          .map((i) => i.value.trim())
+          .filter(Boolean);
+        const deadlineMinutes = deadlineSelect ? Number(deadlineSelect.value || 0) : 0;
+
+        if (!question || options.length < 2) {
+          showToast('Enter a question and at least 2 options.', 'warning');
+          return;
+        }
+
+        if (submitBtn) submitBtn.disabled = true;
+        const res = await window.FirebaseSync.createPoll(roomCode, {
+          question,
+          options,
+          deadlineMinutes,
+          createdBy: memberId,
+          createdByName: memberName
+        });
+        if (submitBtn) submitBtn.disabled = false;
+
+        if (res && res.success) {
+          showToast('Poll launched! Flatmates notified 📊', 'success');
+          createForm.reset();
+          createForm.style.display = 'none';
+          if (optsContainer) {
+            const rows = optsContainer.querySelectorAll('.poll-opt-input-row');
+            rows.forEach((r, idx) => { if (idx >= 2) r.remove(); });
+          }
+        } else {
+          showToast(res?.error || 'Failed to launch poll', 'error');
+        }
+      });
+    }
+
+    if (window.FirebaseSync && typeof window.FirebaseSync.onPollsChange === 'function') {
+      window.FirebaseSync.onPollsChange((polls) => renderPolls(polls));
+    }
+  }
+
   // Absolute safety timeout: never trap user on splash screen under any circumstances
   setTimeout(dismissSplash, 2000);
   window.addEventListener('load', () => setTimeout(dismissSplash, 800));
@@ -6319,6 +6621,7 @@
       setupExportAndSharing();
       setupRoomAccessControls();
       setupInvoiceModalControls();
+      setupPollControls();
       purgeServiceWorkers();
 
       // Initialize Room & Multi-Tenant Access Gate

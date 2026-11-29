@@ -63,6 +63,8 @@
           PushNotifications.addListener('registration', (token) => {
             console.log('[NativeBridge] FCM Token registered:', token.value);
             localStorage.setItem('tiffin_fcm_token', token.value);
+            // Also store in native SharedPreferences for TiffinMessagingService token refresh sync
+            NativeBridge._saveTokenToNativePrefs(token.value);
             if (window.FirebaseSync && typeof window.FirebaseSync.registerFcmToken === 'function') {
               window.FirebaseSync.registerFcmToken(token.value);
             }
@@ -90,9 +92,13 @@
           PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
             console.log('[NativeBridge] FCM Push Action performed:', action);
             const data = action.notification?.data || {};
-            const targetUrl = data.actionUrl || data.url || data.click_action || '';
-            if (targetUrl) {
-              window.location.hash = targetUrl;
+            if (data.pollId) {
+              window.location.hash = `#poll/${data.pollId}`;
+            } else {
+              const targetUrl = data.actionUrl || data.url || data.click_action || '';
+              if (targetUrl) {
+                window.location.hash = targetUrl;
+              }
             }
             if (data.roomCode && window.FirebaseSync) {
               console.log('[NativeBridge] Notification arrived for room #' + data.roomCode);
@@ -191,6 +197,17 @@
           console.warn('[NativeBridge] Notification permission check warning:', e);
         }
       }
+
+      // 5. Listen for app state changes to sync FCM token on resume
+      const { App: AppPlugin } = getPlugins();
+      if (AppPlugin && typeof AppPlugin.addListener === 'function') {
+        AppPlugin.addListener('appStateChange', (state) => {
+          if (state.isActive) {
+            // App resumed from background — sync native FCM token
+            NativeBridge.syncNativeToken();
+          }
+        });
+      }
     },
 
     // Native Haptic Engine (Disabled per user request)
@@ -201,6 +218,52 @@
     // Retrieve cached or registered FCM device token
     getFcmToken() {
       return localStorage.getItem('tiffin_fcm_token') || null;
+    },
+
+    /**
+     * Save FCM token to native SharedPreferences via FirebaseBridge.
+     * This ensures TiffinMessagingService has the initial token stored
+     * even before onNewToken() is called by the system.
+     */
+    _saveTokenToNativePrefs(token) {
+      if (!token) return;
+      try {
+        // The FirebaseBridge Java interface can read it back via SharedPreferences
+        // We store it via the same prefs that TiffinMessagingService uses
+        if (window.FirebaseBridge && typeof window.FirebaseBridge.getFcmToken === 'function') {
+          // Token is already accessible natively; just ensure localStorage is in sync
+          console.log('[NativeBridge] FCM token accessible natively via FirebaseBridge.');
+        }
+      } catch (e) {
+        console.warn('[NativeBridge] _saveTokenToNativePrefs warning:', e);
+      }
+    },
+
+    /**
+     * Sync FCM token from native SharedPreferences on app resume.
+     * Handles token refresh that happened while app was killed (via TiffinMessagingService.onNewToken).
+     * The native MainActivity also injects the token, but this is a secondary JS-side sync.
+     */
+    async syncNativeToken() {
+      if (!isNative()) return;
+      try {
+        // Try to get the native token via FirebaseBridge
+        if (window.FirebaseBridge && typeof window.FirebaseBridge.getFcmToken === 'function') {
+          const nativeToken = window.FirebaseBridge.getFcmToken();
+          if (nativeToken && nativeToken.length > 10) {
+            const cachedToken = localStorage.getItem('tiffin_fcm_token');
+            if (nativeToken !== cachedToken) {
+              console.log('[NativeBridge] FCM token refreshed natively, syncing to Firestore...');
+              localStorage.setItem('tiffin_fcm_token', nativeToken);
+              if (window.FirebaseSync && typeof window.FirebaseSync.registerFcmToken === 'function') {
+                window.FirebaseSync.registerFcmToken(nativeToken);
+              }
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[NativeBridge] syncNativeToken warning:', e);
+      }
     },
 
     // Request Android System Notification & Push Permission

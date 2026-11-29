@@ -7,6 +7,11 @@ service cloud.firestore {
       match /notifications/{notifId} {
         allow read, write: if true;
       }
+
+      match /polls/{pollId} {
+        allow read, create, update: if true;
+        allow delete: if false;
+      }
     }
   }
 }
