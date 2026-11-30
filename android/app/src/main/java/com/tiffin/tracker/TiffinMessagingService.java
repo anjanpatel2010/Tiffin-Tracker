@@ -67,8 +67,6 @@ public class TiffinMessagingService extends FirebaseMessagingService {
         String roomCode = data.get("roomCode");
         String type = data.get("type");
         String tag = data.get("tag");
-        String pollId = data.get("pollId");
-        String senderId = data.get("senderId");
 
         // Fallback defaults
         if (title == null || title.isEmpty()) title = "Tiffin Tracker 🍲";
@@ -80,17 +78,9 @@ public class TiffinMessagingService extends FirebaseMessagingService {
             title, body, roomCode, type
         ));
 
-        // Determine notification ID strategy:
-        // - Poll notifications: use pollId hash so reminders REPLACE previous (don't stack)
-        // - Regular notifications: unique ID per message
-        int notificationId;
-        if (pollId != null && !pollId.isEmpty()) {
-            notificationId = ("poll_" + pollId).hashCode();
-        } else {
-            notificationId = (int) (System.currentTimeMillis() % Integer.MAX_VALUE);
-        }
+        int notificationId = (int) (System.currentTimeMillis() % Integer.MAX_VALUE);
 
-        showNotification(title, body, roomCode, type, tag, pollId, notificationId, data);
+        showNotification(title, body, roomCode, type, tag, notificationId, data);
     }
 
     /**
@@ -123,7 +113,6 @@ public class TiffinMessagingService extends FirebaseMessagingService {
             String roomCode,
             String type,
             String tag,
-            String pollId,
             int notificationId,
             Map<String, String> allData) {
 
@@ -137,7 +126,6 @@ public class TiffinMessagingService extends FirebaseMessagingService {
         // Pass all FCM data as extras so the app can deep-link
         if (roomCode != null) intent.putExtra("roomCode", roomCode);
         if (type != null) intent.putExtra("type", type);
-        if (pollId != null) intent.putExtra("pollId", pollId);
         if (tag != null) intent.putExtra("tag", tag);
 
         // Pass all data fields for maximum flexibility
@@ -171,11 +159,6 @@ public class TiffinMessagingService extends FirebaseMessagingService {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
-
-        // For poll reminders, add a distinctive style
-        if ("poll_reminder".equals(type) || "poll_created".equals(type)) {
-            builder.setSubText("📊 Tiffin Poll");
-        }
 
         // 4. Display the notification
         NotificationManager notificationManager =

@@ -214,131 +214,7 @@ function startQueueListener() {
     });
 }
 
-/**
- * Real-time Poll Listener: Dispatches initial FCM alert when a new poll is created.
- */
-function startPollListener() {
-  console.log('[Poll Listener] Watching for newly launched polls across all rooms...');
 
-  db.collectionGroup('polls')
-    .where('status', '==', 'active')
-    .onSnapshot(snapshot => {
-      snapshot.docChanges().forEach(async change => {
-        if (change.type === 'added') {
-          const doc = change.doc;
-          const pollData = doc.data() || {};
-          if (pollData.initialPushSent === true) return;
-
-          const roomRef = doc.ref.parent.parent;
-          const roomCode = roomRef ? roomRef.id : pollData.roomCode;
-          if (!roomCode) return;
-
-          const question = pollData.question || 'Vote on today\'s tiffin menu!';
-          const creatorName = pollData.createdByName || 'Flatmate';
-          const createdBy = pollData.createdBy || '';
-
-          try {
-            await sendToRoom(
-              roomCode,
-              `📊 New Tiffin Poll from ${creatorName}`,
-              question,
-              createdBy,
-              {
-                pollId: doc.id,
-                type: 'poll_created',
-                tag: `poll-${doc.id}`
-              }
-            );
-            await doc.ref.update({ initialPushSent: true });
-            console.log(`[Poll Listener] Sent initial push for poll ${doc.id} in #${roomCode}.`);
-          } catch (err) {
-            console.error(`[Poll Listener] Error dispatching poll ${doc.id}:`, err);
-          }
-        }
-      });
-    }, error => {
-      console.error('[Poll Listener] Snapshot error:', error);
-    });
-}
-
-/**
- * Poll Reminder Loop: Checks every 1 minute and sends 5-minute reminders to non-voters.
- */
-async function runPollReminderCheck() {
-  const nowMs = Date.now();
-  const FIVE_MINUTES_BUFFER_MS = 4.5 * 60 * 1000;
-
-  try {
-    const activePollsSnap = await db.collectionGroup('polls')
-      .where('status', '==', 'active')
-      .get();
-
-    if (activePollsSnap.empty) return;
-
-    for (const pollDoc of activePollsSnap.docs) {
-      const pollData = pollDoc.data() || {};
-      const pollId = pollDoc.id;
-      const roomRef = pollDoc.ref.parent.parent;
-      const roomCode = roomRef ? roomRef.id : pollData.roomCode;
-      if (!roomCode) continue;
-
-      // 1. Auto-close expired polls
-      if (pollData.deadline && typeof pollData.deadline.toMillis === 'function') {
-        if (nowMs >= pollData.deadline.toMillis()) {
-          await pollDoc.ref.update({
-            status: 'closed',
-            closedAt: FieldValue.serverTimestamp()
-          });
-          console.log(`[Poll Reminder] Auto-closed expired poll ${pollId} in #${roomCode}.`);
-          continue;
-        }
-      }
-
-      // 2. Respect maxReminders cap
-      const maxReminders = Number(pollData.maxReminders || 12);
-      const reminderCount = Number(pollData.reminderCount || 0);
-      if (reminderCount >= maxReminders) continue;
-
-      // 3. Check 5-minute interval
-      const lastRefTs = pollData.lastReminderAt || pollData.createdAt;
-      const lastMs = (lastRefTs && typeof lastRefTs.toMillis === 'function')
-        ? lastRefTs.toMillis()
-        : Number(lastRefTs || 0);
-      if (lastMs > 0 && (nowMs - lastMs) < FIVE_MINUTES_BUFFER_MS) continue;
-
-      // 4. Filter room tokens to non-voters only
-      const roomDoc = await db.collection('rooms').doc(roomCode).get();
-      if (!roomDoc.exists) continue;
-
-      const roomData = roomDoc.data() || {};
-      const votedIds = Object.keys(pollData.votes || {});
-      const nonVoterTokens = extractTokens(roomData, votedIds);
-      if (nonVoterTokens.length === 0) continue;
-
-      const tokens = nonVoterTokens.map(e => e.token);
-      const question = pollData.question || 'Tiffin menu poll is waiting for your vote!';
-      await sendToTokens(tokens, '⏰ Vote Reminder: Tiffin Poll', question, '', roomCode, {
-        pollId: pollId,
-        type: 'poll_reminder',
-        tag: `poll-${pollId}`
-      });
-
-      await pollDoc.ref.update({
-        lastReminderAt: FieldValue.serverTimestamp(),
-        reminderCount: FieldValue.increment(1)
-      });
-      console.log(`[Poll Reminder] Sent reminder #${reminderCount + 1} for ${pollId} in #${roomCode} to ${tokens.length} non-voters.`);
-    }
-  } catch (err) {
-    console.error('[Poll Reminder] Check error:', err);
-  }
-}
-
-function startPollReminderLoop() {
-  console.log('[Poll Reminder] 5-minute non-voter reminder scheduler: ACTIVE (checking every 60s)');
-  runPollReminderCheck();
-  setInterval(runPollReminderCheck, 60 * 1000);
-}
 
 /**
  * Lightweight HTTP REST API Server
@@ -526,12 +402,9 @@ if (args.includes('--test')) {
   console.log('===============================================================');
   console.log('[FCM Dispatcher] Running in full-stack mode.');
   console.log(`1. Firestore Real-time Queue Listener: ACTIVE`);
-  console.log(`2. Poll Creation & 5-Min Reminder Engine: ACTIVE`);
-  console.log(`3. HTTP REST API Server: Port ${port}`);
+  console.log(`2. HTTP REST API Server: Port ${port}`);
   console.log('===============================================================');
 
   startQueueListener();
-  startPollListener();
-  startPollReminderLoop();
   startHttpServer(port);
 }

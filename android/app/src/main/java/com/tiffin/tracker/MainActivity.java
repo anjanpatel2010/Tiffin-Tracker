@@ -70,7 +70,7 @@ public class MainActivity extends BridgeActivity {
         try {
             crashlytics = FirebaseCrashlytics.getInstance();
             crashlytics.setCrashlyticsCollectionEnabled(true);
-            crashlytics.setCustomKey("app_version", "6.0.1");
+            crashlytics.setCustomKey("app_version", "6.0.2");
             crashlytics.setCustomKey("build_type", "release");
         } catch (Exception e) {
             Log.w(TAG, "Firebase Crashlytics initialization warning: " + e.getMessage());
@@ -329,7 +329,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     /**
-     * Handle FCM push notification intents (deep-link to poll or specific screen).
+     * Handle FCM push notification intents (deep-link to specific screen).
      * Called when app is launched or resumed from tapping a notification built by TiffinMessagingService.
      */
     private void handleFcmNotificationIntent(Intent intent) {
@@ -337,30 +337,20 @@ public class MainActivity extends BridgeActivity {
 
         String type = intent.getStringExtra("type");
         String roomCode = intent.getStringExtra("roomCode");
-        String pollId = intent.getStringExtra("pollId");
 
-        if (type == null && pollId == null) return;
+        if (type == null) return;
 
-        Log.d(TAG, "FCM notification tap — type: " + type + ", roomCode: " + roomCode + ", pollId: " + pollId);
+        Log.d(TAG, "FCM notification tap — type: " + type + ", roomCode: " + roomCode);
 
         if (bridge != null && bridge.getWebView() != null) {
             bridge.getWebView().postDelayed(() -> {
-                String js;
-                if (pollId != null && !pollId.isEmpty()) {
-                    // Deep-link to poll view
-                    js = "window.location.hash = '#poll/" + pollId.replace("'", "\\'") + "';";
-                } else if ("member_joined".equals(type) || "member_left".equals(type) || "member_kicked".equals(type)) {
-                    js = "window.location.hash = '#view-logger';";
-                } else {
-                    js = "window.location.hash = '#view-logger';";
-                }
+                String js = "window.location.hash = '#view-logger';";
                 bridge.getWebView().evaluateJavascript(js, null);
             }, 1200);
         }
 
         // Clear the intent extras so we don't re-handle on configuration change
         intent.removeExtra("type");
-        intent.removeExtra("pollId");
     }
 
     /**

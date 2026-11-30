@@ -92,13 +92,9 @@
           PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
             console.log('[NativeBridge] FCM Push Action performed:', action);
             const data = action.notification?.data || {};
-            if (data.pollId) {
-              window.location.hash = `#poll/${data.pollId}`;
-            } else {
-              const targetUrl = data.actionUrl || data.url || data.click_action || '';
-              if (targetUrl) {
-                window.location.hash = targetUrl;
-              }
+            const targetUrl = data.actionUrl || data.url || data.click_action || '';
+            if (targetUrl) {
+              window.location.hash = targetUrl;
             }
             if (data.roomCode && window.FirebaseSync) {
               console.log('[NativeBridge] Notification arrived for room #' + data.roomCode);
